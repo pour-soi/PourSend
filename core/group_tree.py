@@ -7,14 +7,101 @@ from .groups import (
     DEFAULT_GROUP,
     DEFAULT_GROUP_COLOR,
     GROUP_COLOR_PALETTE,
+    group_name_key,
     next_group_color,
     group_name_error,
     normalize_group_colors,
     normalize_group_names,
+    suggested_group_color,
 )
 
 
 LEGACY_GROUP_NAMESPACE = "https://poursend.app/groups/"
+POURSEND_SUBGROUPS = ("Cantonese", "Mandarin", "English", "Cash", "Live In")
+LEGACY_PALETTE = {
+    "#6685a8", "#7d72a8", "#548b8b", "#739276", "#aa8750", "#b47768", "#a66f83", "#718096",
+}
+
+
+def _subgroup_names(parent: str, label: str) -> tuple[str, ...]:
+    if parent == "Female" and label == "Live In":
+        return ("FLive In", "live in")
+    return (parent[0] + label,)
+
+
+def group_display_name(records: list[dict], group_name: str) -> str:
+    record = record_by_name(records, group_name)
+    parent = record_by_id(records, record["parent_id"]) if record else None
+    if parent and parent["name"] in ("Male", "Female"):
+        for label in POURSEND_SUBGROUPS:
+            if any(group_name_key(group_name) == group_name_key(name) for name in _subgroup_names(parent["name"], label)):
+                return label
+    return group_name
+
+
+def group_display_path(records: list[dict], group_name: str) -> str:
+    record = record_by_name(records, group_name)
+    parent = record_by_id(records, record["parent_id"]) if record else None
+    return f"{parent['name']} › {group_display_name(records, group_name)}" if parent else group_name
+
+
+def prepare_poursend_groups(groups: list[str], settings: dict, *, first_run: bool = False) -> None:
+    if settings.get("poursend_groups_prepared"):
+        return
+    saved = settings.get("group_tree")
+    colors = normalize_group_colors(settings.get("group_colors"))
+    records = normalize_group_tree(groups, saved, colors)
+    by_key = {group_name_key(record["name"]): record for record in records}
+    parents = ("Female", "Male")
+    fresh = first_run and all(name == DEFAULT_GROUP for name in groups)
+    if not fresh:
+        matched = False
+        for parent_name in parents:
+            parent = record_by_name(records, parent_name)
+            if not parent or parent["parent_id"]:
+                return
+            for label in POURSEND_SUBGROUPS:
+                for name in _subgroup_names(parent_name, label):
+                    child = by_key.get(group_name_key(name))
+                    if child and child["parent_id"] in (None, parent["id"]) and not children_of(records, child["id"]):
+                        matched = True
+        if not matched:
+            return
+
+    if isinstance(saved, list):
+        for item in saved:
+            if isinstance(item, dict) and item.get("color"):
+                colors[str(item.get("name"))] = item["color"]
+
+    def apply_color(record):
+        if not colors.get(record["name"]) or colors[record["name"]].lower() in LEGACY_PALETTE:
+            record["color"] = suggested_group_color(record["name"]) or record["color"]
+
+    for parent_name in parents:
+        parent = record_by_name(records, parent_name) or add_group_record(records, parent_name)
+        parent["expanded"] = True
+        apply_color(parent)
+        for label in POURSEND_SUBGROUPS:
+            names = _subgroup_names(parent_name, label)
+            candidates = [by_key[group_name_key(name)] for name in names if group_name_key(name) in by_key]
+            if len(candidates) > 1 or any(
+                group_name_key(child["name"]) == group_name_key(label) and child not in candidates
+                for child in children_of(records, parent["id"])
+            ):
+                continue
+            if candidates:
+                child = candidates[0]
+                if child["parent_id"] is None:
+                    if not move_group_record(records, child["id"], parent["id"]):
+                        continue
+                elif child["parent_id"] != parent["id"]:
+                    continue
+            else:
+                child = add_group_record(records, names[0], parent["id"])
+            apply_color(child)
+    groups[:] = [record["name"] for record in records]
+    settings["group_tree"] = records
+    settings["poursend_groups_prepared"] = True
 
 
 def legacy_group_id(name: str) -> str:

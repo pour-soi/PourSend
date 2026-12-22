@@ -170,6 +170,18 @@ class GroupColorDialog(QDialog):
         current.setFocus()
 
 
+def group_picker(
+    groups: list[str] | None, labels: dict[str, str] | None, selected_group: str = ""
+) -> QComboBox:
+    combo = QComboBox()
+    for group in groups or []:
+        combo.addItem((labels or {}).get(group, group), group)
+    index = combo.findData(selected_group)
+    if index >= 0:
+        combo.setCurrentIndex(index)
+    return combo
+
+
 class PersonDialog(QDialog):
     def __init__(
         self,
@@ -178,6 +190,8 @@ class PersonDialog(QDialog):
         groups: list[str] | None = None,
         selected_group: str | list[str] = "",
         notes: str = "",
+        *,
+        group_labels: dict[str, str] | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Recipient")
@@ -187,7 +201,8 @@ class PersonDialog(QDialog):
         self.group_list = QListWidget()
         self.group_list.setSelectionMode(QListWidget.MultiSelection)
         for group in groups or []:
-            item = QListWidgetItem(group)
+            item = QListWidgetItem((group_labels or {}).get(group, group))
+            item.setData(Qt.UserRole, group)
             self.group_list.addItem(item)
             if group in selected_groups:
                 item.setSelected(True)
@@ -216,19 +231,19 @@ class PersonDialog(QDialog):
         layout.addWidget(buttons)
 
     def values(self) -> tuple[str, list[str], str]:
-        groups = [item.text().strip() for item in self.group_list.selectedItems()]
+        groups = [item.data(Qt.UserRole).strip() for item in self.group_list.selectedItems()]
         return self.phone_edit.text().strip(), groups, self.notes_edit.toPlainText().strip()
 
 
 class BatchEditDialog(QDialog):
-    def __init__(self, parent=None, groups: list[str] | None = None):
+    def __init__(
+        self, parent=None, groups: list[str] | None = None, *, group_labels: dict[str, str] | None = None
+    ):
         super().__init__(parent)
         self.setWindowTitle("Set Groups")
         self.setMinimumWidth(420)
         self.change_group = QCheckBox("Change group")
-        self.group_combo = QComboBox()
-        for group in groups or []:
-            self.group_combo.addItem(group)
+        self.group_combo = group_picker(groups, group_labels)
         self.change_notes = QCheckBox("Replace notes")
         self.notes_edit = QTextEdit()
         self.notes_edit.setFixedHeight(90)
@@ -252,7 +267,7 @@ class BatchEditDialog(QDialog):
         layout.addWidget(buttons)
 
     def values(self) -> tuple[str | None, str | None]:
-        group = self.group_combo.currentText().strip() if self.change_group.isChecked() else None
+        group = (self.group_combo.currentData() or "").strip() if self.change_group.isChecked() else None
         notes = self.notes_edit.toPlainText().strip() if self.change_notes.isChecked() else None
         return group, notes
 
@@ -264,6 +279,9 @@ class PasteListDialog(QDialog):
         existing_numbers: set[str] | dict[str, list[str]] | None = None,
         groups: list[str] | None = None,
         jump_to_existing=None,
+        *,
+        preferred_group: str = "",
+        group_labels: dict[str, str] | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Paste List")
@@ -278,9 +296,7 @@ class PasteListDialog(QDialog):
         self.preview.setHorizontalHeaderLabels(["Original", "Normalized", "Status"])
         self.preview.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.status = QLabel("Paste a list, then preview it before importing.")
-        self.group_combo = QComboBox()
-        for group in groups or []:
-            self.group_combo.addItem(group)
+        self.group_combo = group_picker(groups, group_labels, preferred_group)
         self.group_combo.currentIndexChanged.connect(self.refresh_preview)
 
         preview_button = QPushButton("Preview")
@@ -304,7 +320,7 @@ class PasteListDialog(QDialog):
         layout.addWidget(preview_button)
         layout.addWidget(existing_button)
         layout.addWidget(self.preview)
-        layout.addWidget(QLabel("Group for new recipients"))
+        layout.addWidget(QLabel("Destination group"))
         layout.addWidget(self.group_combo)
         layout.addWidget(self.status)
         layout.addWidget(buttons)
@@ -339,7 +355,7 @@ class PasteListDialog(QDialog):
         return [row for row in self.preview_rows if row.status in {"New Recipient", "Added to Group", "Valid", "Add to group"}]
 
     def selected_group(self) -> str:
-        return self.group_combo.currentText().strip()
+        return (self.group_combo.currentData() or "").strip()
 
     def summary_counts(self) -> tuple[int, int, int, int, int]:
         summary = preview_summary(self.preview_rows)
@@ -368,6 +384,8 @@ class ImportPreviewDialog(QDialog):
         selected_group: str = "",
         jump_to_existing=None,
         refresh_rows=None,
+        *,
+        group_labels: dict[str, str] | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("Import Preview")
@@ -379,13 +397,7 @@ class ImportPreviewDialog(QDialog):
         self.preview = QTableWidget(0, 3)
         self.preview.setHorizontalHeaderLabels(["Original", "Normalized", "Status"])
         self.preview.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.group_combo = QComboBox()
-        for group in groups or []:
-            self.group_combo.addItem(group)
-        if selected_group:
-            index = self.group_combo.findText(selected_group)
-            if index >= 0:
-                self.group_combo.setCurrentIndex(index)
+        self.group_combo = group_picker(groups, group_labels, selected_group)
         self.group_combo.currentIndexChanged.connect(self.refresh_for_group)
         self.status = QLabel(format_preview_status(self.preview_rows))
 
@@ -405,7 +417,7 @@ class ImportPreviewDialog(QDialog):
         add_dialog_header(layout, "Import Preview", "Review import results before changing recipients.")
         layout.addWidget(self.preview)
         layout.addWidget(existing_button)
-        layout.addWidget(QLabel("Group for new recipients"))
+        layout.addWidget(QLabel("Destination group"))
         layout.addWidget(self.group_combo)
         layout.addWidget(self.status)
         layout.addWidget(buttons)
@@ -436,7 +448,7 @@ class ImportPreviewDialog(QDialog):
         return [row for row in self.preview_rows if row.status in {"New Recipient", "Added to Group", "Valid", "Add to group"}]
 
     def selected_group(self) -> str:
-        return self.group_combo.currentText().strip()
+        return (self.group_combo.currentData() or "").strip()
 
     def summary_counts(self) -> tuple[int, int, int, int, int]:
         summary = preview_summary(self.preview_rows)

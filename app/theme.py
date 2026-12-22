@@ -53,6 +53,21 @@ QFrame#DialogSurface {
     border-radius: 16px;
 }
 
+QFrame#Sidebar {
+    border: 1px solid #e2e5ec;
+    border-radius: 19px;
+}
+
+QFrame#Sidebar QListWidget {
+    background: white;
+}
+
+QFrame#Sidebar QLabel#SectionTitle {
+    font: 700 20px "Segoe UI";
+    color: #344363;
+    padding-left: 7px;
+}
+
 QFrame#ActionBar {
     background: #f8fbff;
     border: 1px solid #dce6f2;
@@ -112,14 +127,22 @@ QLabel#BulkCount {
     color: #17233b;
 }
 
-QLabel#CountBadge,
-QLabel#GroupCountBadge {
-    padding: 2px 8px;
+QLabel#CountBadge {
+    padding: 1px 4px;
     border: 1px solid #dde8f6;
     border-radius: 11px;
     background: #f1f6ff;
     color: #5e6b84;
     font-size: 9.5pt;
+}
+
+QLabel#GroupCountBadge {
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: #81869a;
+    font: 600 12px "Segoe UI";
 }
 
 QLabel#GroupIcon {
@@ -129,6 +152,7 @@ QLabel#GroupIcon {
 QLabel#GroupName {
     color: #34425c;
     font-size: 10.5pt;
+    font-weight: 600;
 }
 
 QLabel#GroupTag {
@@ -138,21 +162,6 @@ QLabel#GroupTag {
     background: #f1f5fa;
     color: #52617a;
     font-size: 9.5pt;
-}
-
-QLabel#GroupTag[groupName="Female Mandarin"] {
-    background: #fff0f2;
-    color: #b94756;
-}
-
-QLabel#GroupTag[groupName="Male Cantonese"] {
-    background: #edf4ff;
-    color: #4779df;
-}
-
-QLabel#GroupTag[groupName="Follow Up"] {
-    background: #fff7e9;
-    color: #a66a18;
 }
 
 QLabel#StatusBadge {
@@ -213,6 +222,18 @@ QPushButton {
     color: #1f2937;
 }
 
+QPushButton#GroupExpandButton {
+    min-height: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+QPushButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+
 QPushButton:hover {
     background: #f1f6ff;
     border-color: #c9d8f0;
@@ -271,12 +292,14 @@ QPushButton[responsiveCommand="true"] {
 }
 
 QPushButton#IconButton {
-    min-height: 0;
-    min-width: 0;
+    min-height: 26px;
+    min-width: 26px;
     padding: 0;
-    border-radius: 17px;
-    font-size: 15pt;
-    font-weight: 500;
+    background: #7083ad;
+    border: none;
+    border-radius: 13px;
+    color: white;
+    font: 400 18px "Segoe UI";
 }
 
 QListWidget {
@@ -287,7 +310,7 @@ QListWidget {
 }
 
 QListWidget::item {
-    min-height: 50px;
+    min-height: 32px;
     padding: 0;
     border-radius: 12px;
 }

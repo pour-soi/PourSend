@@ -185,14 +185,18 @@ def parse_backup_json(text: str) -> tuple[list[dict], list[str], dict, int]:
     else:
         raise ValueError("Unsupported backup structure")
 
-    data, warnings = repair_saved_group_names(data)
-    recipients, groups = parse_saved_data(data)
-    if not isinstance(recipients, list) or not isinstance(groups, list):
-        raise ValueError("Unsupported backup data")
-    for recipient in recipients:
+    # Validate before normalization can discard malformed rows or merge duplicates.
+    raw_recipients = data.get("recipients")
+    if not isinstance(raw_recipients, list):
+        raise ValueError("Backup is missing a valid recipient list")
+    for recipient in raw_recipients:
+        if not isinstance(recipient, dict):
+            raise ValueError("Backup contains an invalid recipient entry")
         _normalized, status = normalize_us_phone(str(recipient.get("phone", "")))
         if status != "Valid":
             raise ValueError("Backup contains invalid recipient phone data")
+    data, warnings = repair_saved_group_names(data)
+    recipients, groups = parse_saved_data(data)
     settings = parse_saved_settings(data)
     if warnings:
         settings["migration_warnings"] = warnings

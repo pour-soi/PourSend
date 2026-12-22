@@ -1,49 +1,19 @@
-# PourSend v2.3.0 — Nested Groups and Clearer Colors
+# PourSend v2.4.0
 
-PourSend v2.3.0 adds two-level group organization and clearer group colors while preserving recipient records and existing import and export formats.
+## What's new
 
-## Nested Groups
+- **Copy All** copies the visible numbers in a group or search with one click. By default, checking rows switches the button to **Copy** for the checked numbers in view. The button shows the exact count.
+- The copy button stays within reach at smaller window sizes. Edit notes in the table, right-click a group to manage it, and find copy and sorting preferences under **More → Settings**.
+- **Female** and **Male** have clearer colors and shorter subgroup labels. For example, an existing `MMandarin` under Male appears as **Male → Mandarin** and keeps its original memberships.
+- The app checks backup entries before restoring and keeps the current list in place if saving fails.
 
-- Create top-level groups and one level of subgroups.
-- Expand and collapse parent groups; expansion state is saved automatically.
-- Move subgroups between parent groups or promote them back to the top level.
-- Rename groups without changing their hierarchy, colors, memberships, or selections.
+## Download for Windows
 
-## Clearer Group Colors
+Download **PourSend-v2.4.0-Windows.zip**, extract it into a new folder, and run **PourSend.exe**. Python is not required. The separate SHA-256 file is available for verification.
 
-- Group icons and names now use the same muted group color.
-- The previous low-visibility color dots have been removed.
-- Subgroups can inherit their parent color or use an independently selected palette color.
-- Display colors are adjusted automatically when needed to preserve readable contrast.
+## Upgrade or move to another computer
 
-## Group Behavior
-
-- Selecting a parent group shows its direct recipients and recipients from its subgroups.
-- Aggregated parent views deduplicate recipients by normalized phone number.
-- Parent groups and subgroups preserve independent checked-recipient selections.
-- Deleting a group removes memberships without deleting recipients from All Recipients.
-
-## Safer Group Names
-
-- Group names are globally unique across top-level groups and subgroups.
-- Name comparison ignores case and surrounding whitespace.
-- Unicode NFKC normalization prevents visually equivalent names from being treated as different groups.
-- The All Recipients and Default system names remain protected.
-
-## Migration
-
-- Legacy flat groups migrate automatically to top-level groups.
-- Existing recipients, group colors, and group selections are preserved.
-- Conflicting legacy names are repaired deterministically with `(2)`, `(3)`, and subsequent suffixes.
-- Existing recipient and export formats remain compatible.
-
-## Download
-
-Download `PourSend-v2.3.0-Windows.zip`, extract the complete folder, and run `PourSend.exe`. Python is not required.
-
-## Validation
-
-- 224 automated tests passed.
-- Compile and syntax checks passed.
-- macOS PySide6 Cocoa GUI acceptance passed.
-- Windows CI validates the build and executable startup; manual Windows visual validation has not yet been performed.
+1. In the old version, choose **More → Export Backup**. Keep the original app folder and JSON backup.
+2. Transfer the JSON file privately to the destination computer. If the destination app already has recipients, export a separate backup there too.
+3. In the new version, choose **More → Import Backup** and select the JSON file. Check the recipient count before confirming. **Import Backup replaces the destination list.**
+4. Check your groups, notes, and selections after reopening PourSend. Use the full JSON backup to retain these details when transferring your list.

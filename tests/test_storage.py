@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.storage import APP_FOLDER, load_recipient_data, make_saved_data, parse_saved_settings
+from app.storage import APP_FOLDER, load_recipient_data, make_saved_data, parse_saved_settings, save_recipient_data
 
 
 class StorageTests(unittest.TestCase):
@@ -68,6 +68,89 @@ class StorageTests(unittest.TestCase):
             saved = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(saved["recipients"], [])
             self.assertEqual(saved["settings"]["phone_format"], "e164")
+            self.assertTrue(saved["settings"]["poursend_groups_prepared"])
+            self.assertIn("FCash", saved["groups"])
+            self.assertIn("MCash", saved["groups"])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def legacy_data(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "recipients.json"
+        patcher = patch("app.storage.data_path", return_value=path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        data = {
+            "groups": ["Female", "Male", "FCash", "Friends"],
+            "recipients": [{
+                "phone": "+14155550111", "groups": ["FCash", "Friends"],
+                "notes": "明天", "selected": True,
+            }],
+            "settings": {
+                "copy_format": "digits", "copy_scope": "selection",
+                "group_selections": {"FCash": ["+14155550111"]},
+            },
+        }
+        original = (json.dumps(data, ensure_ascii=False) + "\r\n").encode("utf-8")
+        path.write_bytes(original)
+        return path, original, path.with_suffix(".before-groups.json")
+
+    def test_group_migration_preserves_original_and_is_applied_once(self):
+        path, original, backup = self.legacy_data()
+        self.assertIsNone(load_recipient_data()[3])
+        self.assertEqual(backup.read_bytes(), original)
+        migrated = path.read_bytes()
+        with patch("app.storage.os.replace", side_effect=AssertionError("Unexpected rewrite")):
+            recipients, groups, settings, warning = load_recipient_data()
+        self.assertIsNone(warning)
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(path.read_bytes(), migrated)
+        self.assertIn("MCash", groups)
+        self.assertTrue(settings["poursend_groups_prepared"])
+        self.assertEqual(settings["copy_scope"], "selection")
+        self.assertEqual(settings["copy_format"], "digits")
+        self.assertEqual(settings["group_selections"], {"FCash": ["+14155550111"]})
+        self.assertEqual(recipients[0]["notes"], "明天")
+        self.assertTrue(recipients[0]["selected"])
+        self.assertCountEqual(recipients[0]["groups"], ["FCash", "Friends"])
+
+    def test_backup_conflict_preserves_both_files_and_blocks_autosave(self):
+        path, original, backup = self.legacy_data()
+        backup.write_bytes(b"earlier backup")
+        recipients, groups, settings, warning = load_recipient_data()
+        self.assertIn("Saving is disabled", warning)
+        self.assertNotIn("MCash", groups)
+        self.assertNotIn("poursend_groups_prepared", settings)
+        self.assertTrue(save_recipient_data(recipients, groups, settings))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(backup.read_bytes(), b"earlier backup")
+
+    def test_unreadable_data_blocks_autosave_until_backup_restore(self):
+        path, _, backup = self.legacy_data()
+        for original in (b"{", b"\xff", b"null", b"{}", b'{"recipients":null}', b"[42]"):
+            with self.subTest(original=original):
+                path.write_bytes(original)
+                recipients, groups, settings, warning = load_recipient_data()
+                self.assertIn("Import Backup", warning)
+                self.assertEqual(save_recipient_data(recipients, groups, settings), warning)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertFalse(backup.exists())
+
+        restored = parse_saved_settings({"settings": {"copy_scope": "selection"}})
+        self.assertIsNone(save_recipient_data([], ["Restored"], restored))
+        self.assertIn("Restored", load_recipient_data()[1])
+
+    def test_failed_replace_preserves_original_and_allows_retry(self):
+        path, original, backup = self.legacy_data()
+        with patch("app.storage.os.replace", side_effect=PermissionError("locked")):
+            _, groups, _, warning = load_recipient_data()
+        self.assertIn("locked", warning)
+        self.assertNotIn("MCash", groups)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertCountEqual(path.parent.iterdir(), [path, backup])
+        self.assertIsNone(load_recipient_data()[3])
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertNotEqual(path.read_bytes(), original)
 
     def test_loading_duplicate_legacy_groups_repairs_names_and_returns_warning(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

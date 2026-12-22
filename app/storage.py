@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from copy import deepcopy
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from core.groups import (
     collect_groups,
@@ -17,7 +19,7 @@ from core.groups import (
     group_name_key,
 )
 from core.phone import PHONE_FORMAT_E164, format_phone_number, normalize_phone_format
-from core.group_tree import normalize_group_tree, serialize_group_tree
+from core.group_tree import normalize_group_tree, prepare_poursend_groups, serialize_group_tree
 
 
 APP_FOLDER = "poursend_data"
@@ -201,6 +203,13 @@ def parse_saved_settings(data) -> dict:
     if isinstance(data, dict) and isinstance(data.get("settings"), dict):
         raw_settings = data["settings"]
         settings["phone_format"] = normalize_phone_format(raw_settings.get("phone_format"))
+        if isinstance(raw_settings.get("sort_descending"), bool):
+            settings["sort_descending"] = raw_settings["sort_descending"]
+        for key in ("copy_format", "copy_scope", "sort_field"):
+            if isinstance(raw_settings.get(key), str):
+                settings[key] = raw_settings[key]
+        if isinstance(raw_settings.get("poursend_groups_prepared"), bool):
+            settings["poursend_groups_prepared"] = raw_settings["poursend_groups_prepared"]
         window_geometry = raw_settings.get("window_geometry")
         if isinstance(window_geometry, dict):
             settings["window_geometry"] = window_geometry
@@ -222,18 +231,9 @@ def parse_saved_settings(data) -> dict:
 def make_saved_data(recipients: list[dict], groups: list[str], settings: dict | None = None) -> dict:
     groups = ensure_default_group(groups)
     normalized_recipients = normalize_recipients(recipients, groups)
-    saved_settings = default_settings()
+    saved_settings = parse_saved_settings({"settings": settings})
+    saved_settings.pop("migration_warnings", None)
     if settings:
-        saved_settings["phone_format"] = normalize_phone_format(settings.get("phone_format"))
-        window_geometry = settings.get("window_geometry")
-        if isinstance(window_geometry, dict):
-            saved_settings["window_geometry"] = window_geometry
-        group_selections = normalize_group_selections(settings.get("group_selections"))
-        if group_selections:
-            saved_settings["group_selections"] = group_selections
-        group_colors = normalize_group_colors(settings.get("group_colors"))
-        if group_colors:
-            saved_settings["group_colors"] = group_colors
         group_tree = normalize_group_tree(groups, settings.get("group_tree"), settings.get("group_colors"))
         saved_settings["group_tree"] = serialize_group_tree(group_tree)
     return {
@@ -253,13 +253,45 @@ def make_export_data(
     return data
 
 
+def _write_data(path: Path, data: dict) -> None:
+    temp = NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with temp:
+            temp.write(json.dumps(data, indent=2).encode("utf-8"))
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(temp.name, path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def _backup_before_group_migration(path: Path, original: bytes) -> None:
+    backup = path.with_suffix(".before-groups.json")
+    try:
+        stream = backup.open("xb")
+    except FileExistsError:
+        if backup.read_bytes() != original:
+            raise
+        return
+    try:
+        with stream:
+            stream.write(original)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        backup.unlink(missing_ok=True)
+        raise
+
+
 def write_default_data_file(path: Path) -> tuple[list[dict], list[str], dict, str | None]:
     settings = default_settings()
-    data = make_saved_data([], [], settings)
+    groups = ensure_default_group([])
+    prepare_poursend_groups(groups, settings, first_run=True)
+    data = make_saved_data([], groups, settings)
     try:
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        _write_data(path, data)
     except OSError as exc:
-        return [], [], settings, f"Could not create local data file: {exc}"
+        return [], groups, settings, f"Could not create local data file: {exc}"
     recipients, groups = parse_saved_data(data)
     return recipients, groups, settings, None
 
@@ -269,18 +301,34 @@ def load_recipient_data() -> tuple[list[dict], list[str], dict, str | None]:
     if not path.exists():
         return write_default_data_file(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return [], [], default_settings(), f"Local data could not be read. A fresh empty list was opened. Details: {exc}"
-
-    repaired_data, warnings = repair_saved_group_names(data)
-    try:
+        original = path.read_bytes()
+        data = json.loads(original.decode("utf-8"))
+        rows = data.get("recipients") if isinstance(data, dict) else data
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Expected a list of recipients.")
+        repaired_data, warnings = repair_saved_group_names(data)
         recipients, groups = parse_saved_data(repaired_data)
-    except ValueError:
-        return [], [], default_settings(), "Local data had an unexpected format. A fresh empty list was opened."
+    except (OSError, ValueError) as exc:
+        message = (
+            "Local data could not be read. Saving is disabled to protect your file. "
+            f"Use Import Backup to restore a valid backup. Details: {exc}"
+        )
+        return [], [], {**default_settings(), "_save_error": message}, message
 
-    warning = "\n".join(warnings) if warnings else None
-    return recipients, groups, parse_saved_settings(repaired_data), warning
+    settings = parse_saved_settings(repaired_data)
+    prepared = settings.get("poursend_groups_prepared")
+    prepare_poursend_groups(groups, settings)
+    if not prepared and settings.get("poursend_groups_prepared"):
+        try:
+            _backup_before_group_migration(path, original)
+            _write_data(path, make_saved_data(recipients, groups, settings))
+        except OSError as exc:
+            recipients, groups = parse_saved_data(repaired_data)
+            settings = parse_saved_settings(repaired_data)
+            message = f"Group setup failed. Your file is unchanged. Saving is disabled until you restart. Details: {exc}"
+            settings["_save_error"] = message
+            warnings.append(message)
+    return recipients, groups, settings, "\n".join(warnings) or None
 
 
 def load_recipients() -> tuple[list[dict], str | None]:
@@ -289,8 +337,10 @@ def load_recipients() -> tuple[list[dict], str | None]:
 
 
 def save_recipient_data(recipients: list[dict], groups: list[str], settings: dict | None = None) -> str | None:
+    if settings and settings.get("_save_error"):
+        return settings["_save_error"]
     try:
-        data_path().write_text(json.dumps(make_saved_data(recipients, groups, settings), indent=2), encoding="utf-8")
+        _write_data(data_path(), make_saved_data(recipients, groups, settings))
     except OSError as exc:
         return f"Could not save local data: {exc}"
     return None

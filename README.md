@@ -22,9 +22,9 @@ This is an independent, unofficial utility and is not affiliated with or endorse
 
 ## Download
 
-**Current release: v2.3.0**
+**Current release: v2.4.0**
 
-1. Download `PourSend-v2.3.0-Windows.zip` from the [official v2.3.0 GitHub Release](https://github.com/pour-soi/PourSend/releases/tag/v2.3.0).
+1. Download [PourSend-v2.4.0-Windows.zip](https://github.com/pour-soi/PourSend/releases/download/v2.4.0/PourSend-v2.4.0-Windows.zip) from the [v2.4.0 release](https://github.com/pour-soi/PourSend/releases/tag/v2.4.0).
 2. Extract the complete zip file to a normal folder, such as Desktop or Documents.
 3. Run `PourSend.exe` from the extracted folder.
 
@@ -35,12 +35,12 @@ No installation is required. Do not run `PourSend.exe` directly from inside the 
 - **Multi-group recipients:** One phone number can belong to multiple groups without duplicate recipient records.
 - **Nested groups:** Organize recipients in top-level groups and subgroups with persistent expansion state and aggregated parent views.
 - **Independent group selections:** Each group remembers its own checked recipients while visible Select All and Clear Selection stay scoped to the active group.
-- **Clear group colors:** Group icons and names use persistent muted colors; subgroups can inherit or override their parent color.
+- **Group colors** help distinguish categories. Right-click a group to change its color.
 - **Intelligent duplicate detection:** Existing numbers are reused during add, paste, and import workflows.
 - **Fast recipient preparation:** Check recipients, copy numbers, export lists, and batch edit group membership from the main window.
 - **Smart import:** Paste text or import TXT, CSV, and XLSX files with preview counts for new, existing, invalid, and duplicate-input numbers.
 - **Search and filtering:** Search while typing, search through formatted phone numbers, sort views, and keep selections deduplicated.
-- **Fluid responsive layout:** Sidebar, filters, search, table, margins, and actions resize continuously with the window.
+- **Compact layout** keeps the copy button and its count visible as the window narrows. Edit notes in the table and open **More → Settings** for copy and sorting preferences.
 - **Local-first privacy:** Recipient data is stored locally, with no telemetry, cloud account, RingCentral API integration, or automatic message sending.
 - **Backup and restore:** Export and restore JSON backups for recipients, groups, settings, and notes.
 
@@ -48,7 +48,7 @@ No installation is required. Do not run `PourSend.exe` directly from inside the 
 
 ![PourSend main window](assets/poursend-main-window.png)
 
-*Main window with groups, search, filters, recipient table, and checked-recipient actions.*
+*Group shortcuts, search, editable notes, and Copy All.*
 
 TODO: Add future screenshots for:
 
@@ -86,7 +86,7 @@ Groups:
 ### Basic Workflow
 
 ```text
-Open app -> Choose a group or recipients -> Check recipients -> Copy numbers -> Paste into RingCentral -> Send manually
+Choose a group -> Copy All -> Paste into RingCentral -> Send manually
 ```
 
 ### Add Or Import Recipients
@@ -113,7 +113,9 @@ Copy formats:
 - Digits only
 - E.164
 
-Copy and export scopes:
+By default, **Copy All** copies the numbers visible in the current group or search. Check one or more visible rows to copy just those numbers. The button shows the number of entries that will be copied. Change this behavior in **More → Settings**.
+
+Export scopes
 
 - Checked recipients
 - Current search
@@ -124,11 +126,12 @@ Exports support TXT, CSV, and XLSX.
 
 ### Back Up, Restore, And Upgrade
 
-- Use **Export Backup** to save a JSON backup.
-- Use **Import Backup** to restore recipients, groups, settings, and notes.
-- Older databases are migrated automatically when PourSend starts.
-- Legacy single-group records are converted to multi-group records.
-- Before upgrading, create a backup or copy the `poursend_data` folder.
+1. In the old app, choose **More → Export Backup**. Keep the JSON file and the original app folder.
+2. Extract the new ZIP into a separate folder. If moving to another computer, transfer the JSON file privately.
+3. Open the new `PourSend.exe` and choose **More → Import Backup**. Check the recipient count before confirming. **Restoring replaces the destination data.** Back up any existing list there first.
+4. Check the restored groups, notes, and selections before retiring the old copy.
+
+For example, a matching `FCash` group appears as **Female → Cash**. Its original name and memberships are preserved. Use the full JSON backup for a transfer. A phone list alone cannot restore these relationships.
 
 ## Data Storage
 
@@ -140,10 +143,7 @@ When running the packaged Windows app, PourSend automatically creates this folde
 <PourSend folder>\poursend_data\
 ```
 
-The folder contains:
-
-- `recipients.json`: recipients, groups, notes, selected state, and related recipient data.
-- `settings.json`: window size, position, maximized state, and application preferences.
+The `recipients.json` file holds recipients, groups, notes, selections, window geometry, and preferences.
 
 To move PourSend to another computer, copy the extracted PourSend folder together with `poursend_data`.
 
@@ -220,7 +220,7 @@ Run the automated test suite:
 python -m unittest
 ```
 
-The current suite has 224 tests covering phone normalization, copy behavior, paste parsing, CSV detection, nested grouping, group-local selection, persistent colors, Unicode-safe storage migration, batch import, search, sorting, export formats, backup import/export, shortcut safety, release versioning, storage path branding, and responsive layout behavior.
+The suite covers phone normalization, copy behavior, paste parsing, CSV detection, nested grouping, group-local selection, persistent colors, Unicode-safe storage migration, batch import, search, sorting, export formats, backup import/export, shortcut safety, release versioning, storage path branding, and responsive layout behavior.
 
 Design guidance lives in [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md).
 

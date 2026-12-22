@@ -13,9 +13,12 @@ from app.storage import make_saved_data, parse_saved_settings, repair_saved_grou
 from core.group_tree import (
     add_group_record,
     children_of,
+    group_display_name,
+    group_display_path,
     group_scope_names,
     move_group_record,
     normalize_group_tree,
+    prepare_poursend_groups,
     record_by_name,
     remove_group_records,
     resolved_group_color,
@@ -28,6 +31,74 @@ class GroupTreeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_upgrade_keeps_real_names_membership_ids_and_custom_colors(self):
+        groups = [DEFAULT_GROUP, "Male", "Female", "MCash", "FCash", "live in", "Marketing"]
+        old = normalize_group_tree(groups)
+        record_by_name(old, "MCash").update(id="custom-id", color="#123456")
+        settings = {"group_tree": old}
+        prepare_poursend_groups(groups, settings)
+
+        records = settings["group_tree"]
+        self.assertEqual(record_by_name(records, "MCash")["id"], "custom-id")
+        self.assertEqual(record_by_name(records, "MCash")["color"], "#123456")
+        self.assertEqual(group_display_path(records, "FCash"), "Female › Cash")
+        self.assertEqual(group_display_path(records, "MCash"), "Male › Cash")
+        self.assertEqual(group_display_path(records, "live in"), "Female › Live In")
+        self.assertNotIn("FLive In", groups)
+        self.assertEqual(group_display_path(records, "MLive In"), "Male › Live In")
+        self.assertEqual(group_display_name(records, "Marketing"), "Marketing")
+        recipients = [{"groups": ["live in", "FCash"]}, {"groups": ["MCash"]}]
+        female = record_by_name(records, "Female")
+        self.assertEqual(filtered_recipient_indexes(recipients, group_scope_names(records, female["id"])), [0])
+
+    def test_already_nested_groups_open_on_upgrade_and_retain_later_manual_collapse(self):
+        groups, settings = [DEFAULT_GROUP], {}
+        prepare_poursend_groups(groups, settings, first_run=True)
+        settings.pop("poursend_groups_prepared")
+        records = settings["group_tree"]
+        for name in ("Male", "Female"):
+            record_by_name(records, name)["expanded"] = False
+        record_by_name(records, "MCash")["color"] = "#6685a8"
+        record_by_name(records, "FCash")["color"] = "#b47768"
+        prepare_poursend_groups(groups, settings)
+        records = settings["group_tree"]
+        self.assertTrue(record_by_name(records, "Male")["expanded"])
+        self.assertTrue(record_by_name(records, "Female")["expanded"])
+        self.assertEqual(record_by_name(records, "MCash")["color"], record_by_name(records, "FCash")["color"])
+        record_by_name(records, "Female")["expanded"] = False
+        prepare_poursend_groups(groups, settings)
+        self.assertFalse(record_by_name(settings["group_tree"], "Female")["expanded"])
+
+    def test_fresh_groups_do_not_reopen_or_recreate_after_save(self):
+        groups, settings = [DEFAULT_GROUP], {}
+        prepare_poursend_groups(groups, settings, first_run=True)
+        records = settings["group_tree"]
+        for name in ("Male", "Female"):
+            parent = record_by_name(records, name)
+            self.assertEqual(len(children_of(records, parent["id"])), 5)
+            parent["expanded"] = False
+        groups.remove("MCash")
+        restored = parse_saved_settings(make_saved_data([], groups, settings))
+        prepare_poursend_groups(groups, restored)
+        self.assertNotIn("MCash", groups)
+        self.assertFalse(record_by_name(restored["group_tree"], "Male")["expanded"])
+
+    def test_unrelated_groups_and_ambiguous_subgroups_are_left_alone(self):
+        for names in ([DEFAULT_GROUP], ["Female", "Male", "Other"], ["Work", "FCash"]):
+            groups, settings = list(names), {}
+            prepare_poursend_groups(groups, settings)
+            self.assertEqual(groups, names)
+            self.assertEqual(settings, {})
+
+        groups = ["Male", "Female", "Other", "FCash", "Cash", "MMandarin"]
+        records = normalize_group_tree(groups)
+        record_by_name(records, "FCash")["parent_id"] = record_by_name(records, "Other")["id"]
+        record_by_name(records, "Cash")["parent_id"] = record_by_name(records, "Male")["id"]
+        settings = {"group_tree": records}
+        prepare_poursend_groups(groups, settings)
+        self.assertEqual(group_display_path(settings["group_tree"], "FCash"), "Other › FCash")
+        self.assertNotIn("MCash", groups)
 
     def test_legacy_flat_groups_migrate_to_stable_top_level_records(self):
         first = normalize_group_tree([DEFAULT_GROUP, "Friends", "Work"])
@@ -250,15 +321,19 @@ class GroupTreeTests(unittest.TestCase):
             {"phone": "+14151111111", "groups": ["Family"]},
             {"phone": "+16282222222", "groups": ["Close Family"]},
         ]
-        with patch("app.main.load_recipient_data", return_value=(recipients, groups, settings, None)), patch(
-            "app.main.save_recipient_data", return_value=None
-        ):
+        self.enterContext(patch("app.main.save_recipient_data", return_value=None))
+        with patch("app.main.load_recipient_data", return_value=(recipients, groups, settings, None)):
             window = MainWindow()
         self.addCleanup(window.close)
 
         self.assertEqual(window.selected_phone_keys("Family"), {"+14151111111"})
         self.assertEqual(window.selected_phone_keys("Close Family"), {"+16282222222"})
         self.assertNotEqual(window.selected_phone_keys("Family"), window.selected_phone_keys("Close Family"))
+        window.select_group_id(parent["id"])
+        self.assertEqual(window.checked_recipient_indexes(), [0])
+        window.set_all_visible(True)
+        self.assertEqual(window.checked_recipient_indexes(), [0, 1])
+        self.assertEqual(window.selected_phone_keys("Close Family"), {"+16282222222"})
 
 
 if __name__ == "__main__":

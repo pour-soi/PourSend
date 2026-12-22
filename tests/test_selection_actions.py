@@ -1,15 +1,17 @@
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from app.main import MainWindow, RecipientTableDelegate
 from app.storage import make_saved_data, parse_saved_data
+from core.exporting import backup_json
 from core.groups import ALL_RECIPIENTS, DEFAULT_GROUP, recipient_phone_key
 
 
@@ -25,6 +27,10 @@ class SelectionActionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = app()
+
+    def setUp(self):
+        # Keep saves isolated through window.close(), which persists geometry.
+        self.enterContext(patch("app.main.save_recipient_data", return_value=None))
 
     def make_window(self) -> MainWindow:
         with patch("app.main.load_recipient_data", return_value=([], [DEFAULT_GROUP], {}, None)):
@@ -43,6 +49,24 @@ class SelectionActionTests(unittest.TestCase):
         window.refresh_group_list()
         window.refresh_table()
         return window
+
+    def test_backup_save_failure_keeps_current_contacts_and_groups(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        original = make_saved_data(window.recipients, window.groups, window.settings)
+        backup = backup_json([recipient("+12025550101", "Other")], ["Other"])
+        with (
+            patch("app.main.QFileDialog.getOpenFileName", return_value=("backup.json", "")),
+            patch("builtins.open", mock_open(read_data=backup)),
+            patch("app.main.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("app.main.save_recipient_data", return_value="Disk full"),
+            patch("app.main.QMessageBox.critical") as error,
+            patch("app.main.QMessageBox.information") as success,
+        ):
+            window.import_backup()
+        self.assertEqual(make_saved_data(window.recipients, window.groups, window.settings), original)
+        error.assert_called_once_with(window, "Import backup", "Disk full")
+        success.assert_not_called()
 
     def select_group(self, window: MainWindow, group: str) -> None:
         for row in range(window.group_list.count()):
@@ -384,18 +408,78 @@ class SelectionActionTests(unittest.TestCase):
         self.assertEqual(window.table.item(0, 0).checkState(), Qt.Unchecked)
         self.assertEqual(window.table.item(1, 0).checkState(), Qt.Checked)
 
-    def test_copy_selected_uses_only_current_group_checks(self):
+    def test_copy_checked_menu_uses_only_visible_checks_in_the_current_group(self):
         window = self.make_window()
         self.addCleanup(window.close)
         self.check_recipient(window, 0, "Caregivers")
         self.check_recipient(window, 2, "Follow-up")
         self.select_group(window, "Caregivers")
-        window.copy_scope_combo.setCurrentIndex(1)
 
-        with patch("app.main.QMessageBox.information"):
-            window.copy_checked_recipients()
+        with patch("app.main.QApplication.clipboard") as clipboard, patch("app.main.QMessageBox.information"):
+            window.menu_copy_checked_action.trigger()
+            clipboard.return_value.setText.assert_called_once_with("+14151111111")
+            window.search.setText("628")
+            self.assertFalse(window.menu_copy_checked_action.isEnabled())
+            self.assertTrue(window.bulk_copy_button.isEnabled())
+            window.bulk_copy_button.click()
+            self.assertEqual(clipboard.return_value.setText.call_args.args, ("+16282222222",))
+            self.assertEqual(window.checked_recipient_indexes(), [0])
 
-        self.assertEqual(QApplication.clipboard().text(), "+14151111111")
+    def test_primary_copy_defaults_to_current_group_and_briefly_confirms_without_a_dialog(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        self.select_group(window, "Caregivers")
+        button = window.bulk_copy_button
+        self.assertEqual(button.text(), "Copy All (2)")
+        with patch("app.main.QApplication.clipboard") as clipboard, patch("app.main.QMessageBox.information") as info:
+            button.click()
+            clipboard.return_value.setText.assert_called_once_with("+14151111111\n+16282222222")
+            info.assert_not_called()
+        self.assertEqual(button.text(), "✓ Copied")
+        for _ in range(60):
+            if button.text() != "✓ Copied":
+                break
+            QTest.qWait(50)
+        self.assertEqual(button.text(), "Copy All (2)")
+
+    def test_primary_copy_count_and_contents_exclude_hidden_checks_and_unchecked_rows(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        window.recipients[1]["phone"] = "+14152222222"
+        self.check_recipient(window, 0)
+        self.check_recipient(window, 2)
+        self.assertEqual(window.bulk_copy_button.text(), "Copy (2)")
+        window.search.setText("415")
+        self.assertEqual(window.table.rowCount(), 2)
+        self.assertEqual(window.bulk_copy_button.text(), "Copy (1)")
+        with patch("app.main.QApplication.clipboard") as clipboard, patch("app.main.QMessageBox.information"):
+            window.copy_selected()
+            clipboard.return_value.setText.assert_called_once_with("+14151111111")
+        window.search.clear()
+        self.assertEqual(window.checked_recipient_indexes(), [0, 2])
+
+    def test_compact_window_keeps_copy_and_selection_controls_visible_even_with_no_matches(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        window.resize(580, 520)
+        window.show()
+        self.app.processEvents()
+        for button in (window.bulk_copy_button, window.select_all_button, window.deselect_all_button):
+            self.assertTrue(button.isVisible())
+            self.assertTrue(window.rect().contains(button.mapTo(window, button.rect().center())))
+        window.select_all_button.click()
+        self.assertEqual(window.checked_recipient_indexes(), [0, 1, 2])
+        self.assertTrue(window.recipient_actions_button.isVisible())
+        window.deselect_all_button.click()
+        self.assertEqual(window.checked_recipient_indexes(), [])
+
+        window.search.setText("99999999")
+        self.app.processEvents()
+        self.assertTrue(window.bulk_copy_button.isVisible())
+        self.assertFalse(window.bulk_copy_button.isEnabled())
+        with patch("app.main.QApplication.clipboard") as clipboard:
+            window.bulk_copy_button.click()
+            clipboard.assert_not_called()
 
     def test_delete_selected_uses_only_current_group_checks_and_names_group(self):
         window = self.make_window()

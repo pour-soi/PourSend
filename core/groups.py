@@ -9,18 +9,25 @@ from .phone import format_phone_number, normalize_us_phone, phone_search_digits
 ALL_RECIPIENTS = "__all__"
 ALL_RECIPIENTS_LABEL = "All Recipients"
 DEFAULT_GROUP = "Default"
-DEFAULT_GROUP_COLOR = "#53627c"
-ALL_RECIPIENTS_COLOR = "#64748b"
+DEFAULT_GROUP_COLOR = "#334a77"
+ALL_RECIPIENTS_COLOR = "#475569"
 GROUP_COLOR_PALETTE = (
-    "#6685a8",
-    "#7d72a8",
-    "#548b8b",
-    "#739276",
-    "#aa8750",
-    "#b47768",
-    "#a66f83",
-    "#718096",
+    "#175be0",
+    "#d10b62",
+    "#008059",
+    "#7335db",
+    "#ae4800",
+    "#00738b",
+    "#b32635",
+    "#5e7600",
 )
+_CATEGORY_COLORS = {
+    "cantonese": GROUP_COLOR_PALETTE[2],
+    "mandarin": GROUP_COLOR_PALETTE[3],
+    "english": GROUP_COLOR_PALETTE[4],
+    "cash": GROUP_COLOR_PALETTE[5],
+    "livein": GROUP_COLOR_PALETTE[6],
+}
 SORT_PHONE = "phone"
 SORT_GROUP = "group"
 SORT_RECENT = "recent"
@@ -28,6 +35,20 @@ SORT_RECENT = "recent"
 
 def group_name_key(name: str) -> str:
     return unicodedata.normalize("NFKC", str(name)).strip().casefold()
+
+
+def suggested_group_color(group_name: str) -> str | None:
+    key = "".join(group_name_key(group_name).split())
+    if key == "male":
+        return GROUP_COLOR_PALETTE[0]
+    if key == "female":
+        return GROUP_COLOR_PALETTE[1]
+    if key in _CATEGORY_COLORS:
+        return _CATEGORY_COLORS[key]
+    for prefix in ("female", "male", "f", "m"):
+        if key.startswith(prefix):
+            return _CATEGORY_COLORS.get(key[len(prefix):])
+    return None
 
 
 def group_name_error(name: str, groups: Iterable[str], exclude: str | None = None) -> str | None:
@@ -92,7 +113,7 @@ def ensure_group_colors(groups: Iterable[str], colors=None) -> dict[str, str]:
     assigned = {group: normalized_colors[group] for group in names if group in normalized_colors}
     for group in names:
         if group not in assigned:
-            assigned[group] = next_group_color(assigned)
+            assigned[group] = suggested_group_color(group) or next_group_color(assigned)
     return {group: assigned[group] for group in names}
 
 

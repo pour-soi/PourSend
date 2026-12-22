@@ -10,8 +10,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from app.dialogs import GroupColorDialog
-from app.main import MainWindow
+from app.main import MainWindow, accessible_group_text_color
 from app.storage import make_saved_data, parse_saved_settings
+from core.group_tree import prepare_poursend_groups
 from core.groups import (
     ALL_RECIPIENTS,
     ALL_RECIPIENTS_COLOR,
@@ -64,6 +65,73 @@ class GroupColorTests(unittest.TestCase):
         self.assertEqual(list(window.group_colors.values())[1:], list(GROUP_COLOR_PALETTE[:2]))
         self.assertEqual(len(window.settings["group_colors"]), len(window.group_colors))
         self.assertTrue(all(group_id.count("-") == 4 for group_id in window.settings["group_colors"]))
+
+    def test_matching_subgroups_share_distinct_readable_colors_unless_customized(self):
+        pairs = [
+            ("MCantonese", "FCantonese"),
+            ("MMandarin", "FMandarin"),
+            ("MEnglish", "FEnglish"),
+            ("MCash", "FCash"),
+            ("MLive In", "live in"),
+        ]
+        groups = ["Male", "Female", "FLive In"] + [name for pair in pairs for name in pair]
+        colors = ensure_group_colors(groups)
+        for male, female in pairs:
+            self.assertEqual(colors[male], colors[female])
+        self.assertEqual(colors["FLive In"], colors["live in"])
+        self.assertEqual(len(set(colors.values())), len(pairs) + 2)
+        for color in GROUP_COLOR_PALETTE:
+            self.assertEqual(accessible_group_text_color(color), color)
+
+        saved = {"MCash": "#6685a8", "FCash": "#912a67"}
+        self.assertEqual(ensure_group_colors(saved.keys(), saved), saved)
+
+    def test_group_icons_share_blue_gray_outlines_by_category_with_group_color_accents(self):
+        groups = [DEFAULT_GROUP]
+        settings = {}
+        prepare_poursend_groups(groups, settings, first_run=True)
+        window = self.make_window(groups=groups, settings=settings)
+        shapes = {}
+        icons = {}
+        accents = {
+            "Male": "#366dff", "Female": "#f53590", "MCantonese": "#00ac81",
+            "MMandarin": "#8c4bfe", "MEnglish": "#ff7318", "MCash": "#00a1c7", "MLive In": "#ff4759",
+        }
+        for group, accent in accents.items():
+            self.select_group(window, group)
+            row = window.group_list.itemWidget(window.group_list.currentItem())
+            icon = row.findChild(QLabel, "GroupIcon").pixmap().toImage()
+            icons[group] = icon
+            pixels = {
+                (x, y): icon.pixelColor(x, y).name()
+                for x in range(icon.width()) for y in range(icon.height())
+                if icon.pixelColor(x, y).alpha() >= 128
+            }
+            shapes[group] = frozenset(pixels)
+            colors = list(pixels.values())
+            self.assertIn(accent, colors, group)
+            self.assertGreater(colors.count("#6b7a9f"), colors.count(accent), group)
+
+        self.assertEqual(shapes["Male"], shapes["Female"])
+        self.assertEqual(shapes["MCantonese"], shapes["MMandarin"])
+        self.assertEqual(shapes["MCantonese"], shapes["MEnglish"])
+        for category in ("Cantonese", "Mandarin", "English", "Cash", "Live In"):
+            self.select_group(window, "F" + category)
+            row = window.group_list.itemWidget(window.group_list.currentItem())
+            self.assertEqual(icons["M" + category], row.findChild(QLabel, "GroupIcon").pixmap().toImage(), category)
+        self.assertEqual(len(set(shapes.values())), 4)
+
+    def test_group_tag_identifies_the_parent_and_uses_the_group_color(self):
+        groups = [DEFAULT_GROUP, "Female", "Male", "MCash", "FCash"]
+        settings = {}
+        prepare_poursend_groups(groups, settings)
+        window = self.make_window(groups=groups, settings=settings)
+        widget = window.group_tags_widget(["MCash", "FCash"])
+        tags = widget.findChildren(QLabel, "GroupTag")
+        self.assertEqual({tag.text() for tag in tags}, {"Male › Cash", "Female › Cash"})
+        for tag in tags:
+            color = window.group_color(tag.property("groupName"))
+            self.assertIn(accessible_group_text_color(color), tag.styleSheet())
 
     def test_new_group_receives_next_available_color(self):
         window = self.make_window(groups=[DEFAULT_GROUP])
@@ -246,17 +314,25 @@ class GroupColorTests(unittest.TestCase):
             window.change_group_color(DEFAULT_GROUP)
 
         dialog.assert_not_called()
-        self.assertFalse(window.change_group_color_button.isVisible())
 
-    def test_color_action_visibility_follows_user_created_group(self):
+    def test_change_color_is_available_in_the_group_context_menu(self):
         window = self.make_window(groups=[DEFAULT_GROUP, "Friends"])
         window.show()
         self.app.processEvents()
-        self.assertFalse(window.change_group_color_button.isVisible())
+        with patch("app.main.QMenu") as menu:
+            def open_menu():
+                rect = window.group_list.visualItemRect(window.group_list.currentItem())
+                window.show_group_context_menu(rect.center())
 
-        self.select_group(window, "Friends")
-        self.app.processEvents()
-        self.assertTrue(window.change_group_color_button.isVisible())
+            open_menu()
+            menu.assert_not_called()
+            self.select_group(window, "Friends")
+            open_menu()
+            actions = menu.return_value.addAction.call_args_list
+            change_color = next(call.args[1] for call in actions if call.args[0] == "Change Color")
+            with patch.object(window, "change_group_color") as change:
+                change_color()
+                change.assert_called_once_with("Friends")
 
     def test_color_dialog_marks_current_color_and_supports_keyboard_cancel(self):
         dialog = GroupColorDialog(None, GROUP_COLOR_PALETTE[2])

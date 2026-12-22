@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4.0 - 2026-12-21
+
+- Added one-click copying of visible numbers with a count and feedback. Checking visible rows narrows the default copy action to those rows.
+- Kept copy controls accessible in narrow windows and moved secondary controls to Settings and group context menus.
+- Added clearer group colors, shorter subgroup labels and a grouped selection list for adding recipients.
+- Preserved matching legacy group identities during upgrades and protected existing lists when backup validation or saving fails.
+
 ## v2.3.0 - 2026-07-20
 
 ### Nested Groups

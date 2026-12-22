@@ -209,6 +209,27 @@ class ExportingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_backup_json(json.dumps({"backup_version": 99, "data": {}}))
 
+    def test_damaged_backup_cannot_replace_existing_data_with_an_empty_or_partial_list(self):
+        for data in (
+            {},
+            {"recipients": None},
+            {"recipients": {}},
+            {"recipients": "invalid"},
+            {"recipients": [self.recipients[0], None]},
+            {"recipients": [self.recipients[0], "+16282222222"]},
+        ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                parse_backup_json(json.dumps({"backup_version": 1, "app": "PourSend", "data": data}))
+
+    def test_legacy_unwrapped_backup_preserves_recipients_and_groups(self):
+        data = {"groups": ["Caregivers"], "recipients": [{"phone": "+14151111111", "group": "Caregivers"}]}
+        recipients, groups, _settings, version = parse_backup_json(json.dumps(data))
+
+        self.assertEqual(version, 0)
+        self.assertEqual(groups, [DEFAULT_GROUP, "Caregivers"])
+        self.assertEqual(recipients[0]["phone"], "+14151111111")
+        self.assertEqual(recipients[0]["groups"], ["Caregivers"])
+
     def test_backup_import_rejects_invalid_recipient_phone(self):
         backup = {
             "backup_version": 1,
